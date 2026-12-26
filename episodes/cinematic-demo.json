@@ -1,0 +1,7 @@
+{
+  "scenes": [
+    {"title":"Into the storm","narration":"Imagine a research ship approaching a mysterious stretch of ocean. This is an illustrated visual test.","image":"assets/ocean-triptych.jpg.b64","panel":0,"panels":3,"motion":"push"},
+    {"title":"Beneath the surface","narration":"A searchlight reveals a stone arch deep below. These scenes are fictional illustrations, not evidence of an actual discovery.","image":"assets/ocean-triptych.jpg.b64","panel":1,"panels":3,"motion":"pull"},
+    {"title":"Review the evidence","narration":"The next step is to separate verified facts from speculation. Uncharted Evidence uses original visual storytelling.","image":"assets/ocean-triptych.jpg.b64","panel":2,"panels":3,"motion":"drift"}
+  ]
+}
