@@ -1,0 +1,43 @@
+name: Kokoro voice test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/kokoro.yml
+permissions:
+  contents: read
+concurrency:
+  group: kokoro-voice-test
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+      - name: Install CPU TTS dependencies
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1
+          python -m pip install kokoro==0.9.4 soundfile==0.13.1
+      - name: Render with Kokoro
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: |
+          python render.py episodes/demo.json --tts kokoro --voice am_michael --output out/kokoro.mp4
+          python -c "import json; r=json.load(open('out/kokoro.json')); assert r['tts']=='kokoro' and r['voice']=='am_michael'; print(r)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokoro-preview
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
