@@ -1,5 +1,5 @@
 """Uncharted Studio: deterministic, zero-API-cost video rendering prototype."""
-import argparse, json, shutil, subprocess, tempfile, textwrap
+import argparse, base64, json, math, shutil, subprocess, tempfile, textwrap
 from pathlib import Path
 
 W, H, FPS = 1080, 1920, 30
@@ -96,19 +96,53 @@ def main():
                 asset = (root / bg).resolve()
                 if not asset.is_relative_to(root) or not asset.is_file():
                     raise ValueError("Image must be a local file inside the episode folder.")
-                inp = ["-loop","1","-framerate",str(FPS),"-i",asset]
-                filters = [f"scale={W}:{H}:force_original_aspect_ratio=increase",f"crop={W}:{H}","setsar=1","drawbox=x=0:y=0:w=iw:h=ih:color=black@0.60:t=fill"]
+                if asset.suffix == ".b64":
+                    if asset.stat().st_size > 2_000_000:
+                        raise ValueError("Encoded preview image exceeds size limit.")
+                    decoded = d / f"image{i}.jpg"
+                    decoded.write_bytes(base64.b64decode(asset.read_text().strip(), validate=True))
+                    asset = decoded
+                panel, count = scene.get("panel", 0), scene.get("panels", 1)
+                if not isinstance(panel, int) or not isinstance(count, int) or not 1 <= count <= 6 or not 0 <= panel < count:
+                    raise ValueError("Invalid panel index.")
+                motion = scene.get("motion", "push")
+                frames = max(2, math.ceil(duration*FPS))
+                if motion == "push":
+                    z = f"1.02+0.14*on/{frames-1}"
+                    x, y = "iw/2-iw/zoom/2", "ih/2-ih/zoom/2"
+                elif motion == "pull":
+                    z = f"1.16-0.14*on/{frames-1}"
+                    x, y = "iw/2-iw/zoom/2", "ih/2-ih/zoom/2"
+                elif motion == "drift":
+                    z = "1.15"
+                    x, y = f"(iw-iw/zoom)*(0.15+0.7*on/{frames-1})", "ih/2-ih/zoom/2"
+                else:
+                    raise ValueError("Unknown motion style.")
+                inp = ["-i",asset]
+                filters = [f"crop=iw/{count}:ih:iw*{panel}/{count}:0",
+                    f"scale=1440:2560:force_original_aspect_ratio=increase","crop=1440:2560",
+                    f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={W}x{H}:fps={FPS}",
+                    "setsar=1","drawbox=x=0:y=0:w=iw:h=260:color=black@0.48:t=fill"]
+                badge.write_text("UNCHARTED EVIDENCE  /  AI ILLUSTRATION", encoding="utf-8")
+                caption.write_text(wrapped(narration, 28), encoding="utf-8")
             else:
                 inp = ["-f","lavfi","-i",f"color=c={colors[i%len(colors)]}:s={W}x{H}:r={FPS}"]
                 filters = ["drawbox=x=60:y=80:w=960:h=1760:color=0xc9a969@0.6:t=3"]
-            filters += ["drawbox=x=96:y=280:w=888:h=3:color=0xc9a969:t=fill",
-                draw(badge,FONT,33,"150","0xc9a969"),
-                draw(heading,BOLD,72,"440"),
-                "drawbox=x=100:y=1100:w=880:h=440:color=black@0.45:t=fill",
-                draw(caption,FONT,48,"1320-th/2"),
-                "format=yuv420p"]
+            if bg:
+                filters += [draw(badge,FONT,30,"90","0xc9a969"),
+                    draw(heading,BOLD,61,"185"),
+                    "drawbox=x=70:y=1190:w=940:h=460:color=black@0.72:t=fill",
+                    draw(caption,FONT,45,"1420-th/2"),
+                    "fade=t=in:st=0:d=0.20",f"fade=t=out:st={duration-0.24:.3f}:d=0.24","format=yuv420p"]
+            else:
+                filters += ["drawbox=x=96:y=280:w=888:h=3:color=0xc9a969:t=fill",
+                    draw(badge,FONT,33,"150","0xc9a969"),
+                    draw(heading,BOLD,72,"440"),
+                    "drawbox=x=100:y=1100:w=880:h=440:color=black@0.45:t=fill",
+                    draw(caption,FONT,48,"1320-th/2"),
+                    "format=yuv420p"]
             run("ffmpeg","-v","error","-y",*inp,"-i",wav,"-vf",",".join(filters),
-                "-af","apad","-t",f"{duration:.3f}","-r",FPS,"-c:v","libx264","-preset","ultrafast",
+                "-af","apad","-t",f"{duration:.3f}","-r",FPS,"-c:v","libx264","-preset",("veryfast" if bg else "ultrafast"),
                 "-threads","2","-crf","23","-c:a","aac","-ar","48000","-ac","1",clip)
             clips.append(clip)
         manifest = d / "concat.txt"
@@ -121,7 +155,7 @@ def main():
     assert (v["width"],v["height"],v["codec_name"],a["codec_name"]) == (1080,1920,"h264","aac")
     run("ffmpeg","-v","error","-i",output,"-f","null","-")
     report = {"width":v["width"],"height":v["height"],"duration":float(info["format"]["duration"]),
-        "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"scenes":len(scenes),
+        "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"scenes":len(scenes),"illustrated_scenes":sum(bool(s.get("image")) for s in scenes),
         "bytes":output.stat().st_size,"tts":args.tts,"voice":args.voice if args.tts=="kokoro" else ("espeak-ng" if shutil.which("espeak-ng") else "flite"),"paid_api_calls":0,"publication":"none","purpose":"engineering preview"}
     output.with_suffix(".json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
