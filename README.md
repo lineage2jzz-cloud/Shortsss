@@ -13,3 +13,12 @@ python3 render.py episodes/demo.json
 The renderer supports one to ten English scenes with optional local images (paths relative to the episode JSON folder). It creates a 1080x1920 H.264/AAC MP4 plus a JSON validation report. For this prototype the voice is eSpeak NG or FFmpeg Flite, captions are scene-level, and there is no soundtrack.
 
 Next: test a higher-quality TTS (Kokoro), scene-level assets and research/source checks; evaluate MoneyPrinterTurbo separately. Do not automatically publish unfinished previews. Never put credentials or private media in this public repository.
+
+## Kokoro voice experiment (v0.2)
+The separate **Kokoro voice test** workflow runs the open-weight Kokoro-82M model on a standard CPU runner. Model weights are downloaded from Hugging Face; no paid inference API is called. The workflow checks the rendered output and stops on failure rather than secretly replacing the voice. It is a bounded smoke test, not an episode production schedule.
+ 
+For an environment with Kokoro and CPU PyTorch installed:
+```bash
+python render.py episodes/demo.json --tts kokoro --voice am_michael --output out/kokoro.mp4
+```
+Available voice choices: am_michael, am_adam, af_heart, bf_emma. The basic offline engine remains the default. Both are technical previews: caption timing is scene-level and no soundtrack is included.
