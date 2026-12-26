@@ -1,6 +1,12 @@
 name: Render preview
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - render.py
+      - episodes/demo.json
+      - .github/workflows/render.yml
 permissions:
   contents: read
 concurrency:
