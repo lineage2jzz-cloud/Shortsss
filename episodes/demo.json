@@ -1,0 +1,7 @@
+{
+  "scenes": [
+    {"title": "The production test", "narration": "This is a technical preview from Uncharted Studio."},
+    {"title": "Voice and captions", "narration": "The engine creates narration, captions, and vertical video without a paid API."},
+    {"title": "Review before release", "narration": "This is a test, not a public episode. Every real story must be researched and reviewed."}
+  ]
+}
