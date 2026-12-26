@@ -1,5 +1,5 @@
 """Uncharted Studio: deterministic, zero-API-cost video rendering prototype."""
-import argparse, json, re, shutil, subprocess, tempfile, textwrap
+import argparse, json, shutil, subprocess, tempfile, textwrap
 from pathlib import Path
 
 W, H, FPS = 1080, 1920, 30
@@ -20,11 +20,43 @@ def draw(file, font, size, y, color="white"):
     return (f"drawtext=fontfile={font}:textfile={file}:expansion=none:"
             f"fontsize={size}:fontcolor={color}:x=(w-tw)/2:y={y}:line_spacing=15")
 
+class Narrator:
+    """Explicit selection: never silently switch voices after a model failure."""
+    def __init__(self, engine, voice):
+        self.engine = engine
+        self.voice = voice
+        self.pipeline = None
+        if engine == "kokoro":
+            import torch
+            from kokoro import KPipeline
+            torch.set_num_threads(2)
+            self.pipeline = KPipeline(lang_code=voice[0], repo_id="hexgrad/Kokoro-82M", device="cpu")
+
+    def speak(self, text, spoken, wav):
+        if self.engine == "kokoro":
+            import numpy as np
+            import soundfile as sf
+            chunks = [audio.detach().cpu().numpy() for _, _, audio in self.pipeline(
+                text, voice=self.voice, speed=0.96) if audio is not None]
+            if not chunks:
+                raise RuntimeError("Kokoro returned no narration.")
+            samples = np.concatenate(chunks)
+            if not np.isfinite(samples).all() or np.max(np.abs(samples)) < 0.001:
+                raise RuntimeError("Invalid or silent Kokoro output.")
+            sf.write(wav, samples, 24000, subtype="PCM_16")
+        elif shutil.which("espeak-ng"):
+            run("espeak-ng","-v","en-us","-s","155","-f",spoken,"-w",wav)
+        else:
+            run("ffmpeg","-v","error","-y","-f","lavfi","-i",f"flite=textfile={spoken}:voice=slt",wav)
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("episode", type=Path)
     p.add_argument("--output", type=Path, default=Path("out/preview.mp4"))
+    p.add_argument("--tts", choices=["basic","kokoro"], default="basic")
+    p.add_argument("--voice", choices=["am_michael","af_heart","am_adam","bf_emma"], default="am_michael")
     args = p.parse_args()
+    narrator = Narrator(args.tts, args.voice)
     episode = json.loads(args.episode.read_text())
     scenes = episode["scenes"]
     if not 1 <= len(scenes) <= 10:
@@ -46,10 +78,7 @@ def main():
             spoken = name.with_suffix(".txt")
             spoken.write_text(narration, encoding="utf-8")
             wav = name.with_suffix(".wav")
-            if shutil.which("espeak-ng"):
-                run("espeak-ng","-v","en-us","-s","155","-f",spoken,"-w",wav)
-            else:
-                run("ffmpeg","-v","error","-y","-f","lavfi","-i",f"flite=textfile={spoken}:voice=slt",wav)
+            narrator.speak(narration, spoken, wav)
             duration = float(probe(wav)["format"]["duration"]) + 0.5
             total += duration
             if total > 60:
@@ -93,7 +122,7 @@ def main():
     run("ffmpeg","-v","error","-i",output,"-f","null","-")
     report = {"width":v["width"],"height":v["height"],"duration":float(info["format"]["duration"]),
         "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"scenes":len(scenes),
-        "bytes":output.stat().st_size,"paid_api_calls":0,"publication":"none","purpose":"engineering preview"}
+        "bytes":output.stat().st_size,"tts":args.tts,"voice":args.voice if args.tts=="kokoro" else ("espeak-ng" if shutil.which("espeak-ng") else "flite"),"paid_api_calls":0,"publication":"none","purpose":"engineering preview"}
     output.with_suffix(".json").write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps(report,indent=2))
 
