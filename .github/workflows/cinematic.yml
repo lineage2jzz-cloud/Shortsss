@@ -1,0 +1,41 @@
+name: Cinematic preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/cinematic.yml
+permissions:
+  contents: read
+concurrency:
+  group: cinematic-preview
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install open-source dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1
+          python -m pip install kokoro==0.9.4 soundfile==0.13.1
+      - name: Render cinematic illustrated preview
+        env:
+          HF_HUB_DISABLE_TELEMETRY: '1'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: |
+          python render.py episodes/cinematic-demo.json --tts kokoro --voice am_michael --output out/cinematic.mp4
+          python -c "import json; r=json.load(open('out/cinematic.json')); assert r['tts']=='kokoro' and r['illustrated_scenes']==3; print(r)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinematic-preview
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
