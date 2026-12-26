@@ -1,0 +1,101 @@
+"""Uncharted Studio: deterministic, zero-API-cost video rendering prototype."""
+import argparse, json, re, shutil, subprocess, tempfile, textwrap
+from pathlib import Path
+
+W, H, FPS = 1080, 1920, 30
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+def run(*cmd):
+    subprocess.run([str(c) for c in cmd], check=True, timeout=240)
+
+def probe(path):
+    return json.loads(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)]))
+
+def wrapped(text, width):
+    return "\n".join(textwrap.wrap(text, width=width, break_long_words=False))
+
+def draw(file, font, size, y, color="white"):
+    return (f"drawtext=fontfile={font}:textfile={file}:expansion=none:"
+            f"fontsize={size}:fontcolor={color}:x=(w-tw)/2:y={y}:line_spacing=15")
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("episode", type=Path)
+    p.add_argument("--output", type=Path, default=Path("out/preview.mp4"))
+    args = p.parse_args()
+    episode = json.loads(args.episode.read_text())
+    scenes = episode["scenes"]
+    if not 1 <= len(scenes) <= 10:
+        raise ValueError("Provide 1–10 scenes.")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    output = args.output.resolve()
+    colors = ["0x101e2c","0x24332d","0x2e243b","0x35271d"]
+    with tempfile.TemporaryDirectory(prefix="uncharted-") as tmp:
+        d = Path(tmp)
+        clips = []
+        total = 0
+        for i, scene in enumerate(scenes):
+            title, narration = scene["title"], scene["narration"]
+            if not isinstance(title,str) or not isinstance(narration,str) or not 1 <= len(title) <= 55 or not 1 <= len(narration) <= 200:
+                raise ValueError("Invalid scene text length.")
+            if any(len(word) > 22 for word in (title+" "+narration).split()):
+                raise ValueError("Unusually long word; review caption layout.")
+            name = d / f"scene{i}"
+            spoken = name.with_suffix(".txt")
+            spoken.write_text(narration, encoding="utf-8")
+            wav = name.with_suffix(".wav")
+            if shutil.which("espeak-ng"):
+                run("espeak-ng","-v","en-us","-s","155","-f",spoken,"-w",wav)
+            else:
+                run("ffmpeg","-v","error","-y","-f","lavfi","-i",f"flite=textfile={spoken}:voice=slt",wav)
+            duration = float(probe(wav)["format"]["duration"]) + 0.5
+            total += duration
+            if total > 60:
+                raise ValueError("Preview exceeds 60 seconds; shorten the script.")
+            heading = d / f"heading{i}.txt"
+            heading.write_text(wrapped(title.upper(), 16), encoding="utf-8")
+            caption = d / f"caption{i}.txt"
+            caption.write_text(wrapped(narration, 26), encoding="utf-8")
+            badge = d / f"label{i}.txt"
+            badge.write_text(f"UNCHARTED STUDIO  /  PREVIEW {i+1:02d}", encoding="utf-8")
+            clip = name.with_suffix(".mp4")
+            bg = scene.get("image")
+            if bg:
+                root = args.episode.parent.resolve()
+                asset = (root / bg).resolve()
+                if not asset.is_relative_to(root) or not asset.is_file():
+                    raise ValueError("Image must be a local file inside the episode folder.")
+                inp = ["-loop","1","-framerate",str(FPS),"-i",asset]
+                filters = [f"scale={W}:{H}:force_original_aspect_ratio=increase",f"crop={W}:{H}","setsar=1","drawbox=x=0:y=0:w=iw:h=ih:color=black@0.60:t=fill"]
+            else:
+                inp = ["-f","lavfi","-i",f"color=c={colors[i%len(colors)]}:s={W}x{H}:r={FPS}"]
+                filters = ["drawbox=x=60:y=80:w=960:h=1760:color=0xc9a969@0.6:t=3"]
+            filters += ["drawbox=x=96:y=280:w=888:h=3:color=0xc9a969:t=fill",
+                draw(badge,FONT,33,"150","0xc9a969"),
+                draw(heading,BOLD,72,"440"),
+                "drawbox=x=100:y=1100:w=880:h=440:color=black@0.45:t=fill",
+                draw(caption,FONT,48,"1320-th/2"),
+                "format=yuv420p"]
+            run("ffmpeg","-v","error","-y",*inp,"-i",wav,"-vf",",".join(filters),
+                "-af","apad","-t",f"{duration:.3f}","-r",FPS,"-c:v","libx264","-preset","ultrafast",
+                "-threads","2","-crf","23","-c:a","aac","-ar","48000","-ac","1",clip)
+            clips.append(clip)
+        manifest = d / "concat.txt"
+        manifest.write_text("".join(f"file '{c}'\n" for c in clips))
+        run("ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",manifest,
+            "-c","copy","-movflags","+faststart",output)
+    info = probe(output)
+    v = next(s for s in info["streams"] if s["codec_type"]=="video")
+    a = next(s for s in info["streams"] if s["codec_type"]=="audio")
+    assert (v["width"],v["height"],v["codec_name"],a["codec_name"]) == (1080,1920,"h264","aac")
+    run("ffmpeg","-v","error","-i",output,"-f","null","-")
+    report = {"width":v["width"],"height":v["height"],"duration":float(info["format"]["duration"]),
+        "video_codec":v["codec_name"],"audio_codec":a["codec_name"],"scenes":len(scenes),
+        "bytes":output.stat().st_size,"paid_api_calls":0,"publication":"none","purpose":"engineering preview"}
+    output.with_suffix(".json").write_text(json.dumps(report,indent=2)+"\n")
+    print(json.dumps(report,indent=2))
+
+if __name__ == "__main__":
+    main()
