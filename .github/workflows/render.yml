@@ -1,0 +1,26 @@
+name: Render preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: preview-render
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install open-source render dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+      - name: Render and validate local demo
+        run: python3 render.py episodes/demo.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uncharted-preview
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
